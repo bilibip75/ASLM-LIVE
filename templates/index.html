@@ -29,7 +29,7 @@
     {% if item.buts %}
     <div class="buteurs-supporters">
         <h4>Buteurs</h4>
-        {% for b in item.buts %}<p>⚽ {{ b['minute'] }}' {{ b['buteur'] }}</p>{% endfor %}
+        {% for b in item.buts %}<p>⚽ {% if b['minute'] %}{% if '+' in b['minute'] %}{{ b['minute'].split('+')[0] }}' +{{ b['minute'].split('+')[1] }}'{% else %}{{ b['minute'] }}'{% endif %}{% endif %}{% if b['buteur'] %} {{ b['buteur'] }}{% endif %}</p>{% endfor %}
     </div>
     {% endif %}
     <a class="btn" href="/match/{{ m['id'] }}">Détails du match</a>
@@ -41,16 +41,11 @@
 function renderMatchClocks() {
     document.querySelectorAll('.match-clock').forEach(clock => {
         let seconds = Number(clock.dataset.seconds || 0);
-        if (clock.dataset.running === 'true') {
-            seconds += Math.floor((Date.now() - Number(clock.dataset.loadedAt)) / 1000);
-        }
+        if (clock.dataset.running === 'true') seconds += Math.floor((Date.now() - Number(clock.dataset.loadedAt)) / 1000);
         const minutes = Math.floor(seconds / 60);
         const period = Number(clock.dataset.period || 1);
-        if (period === 1) {
-            clock.textContent = minutes <= 45 ? `${minutes}'` : `45' +${minutes - 45}'`;
-        } else {
-            clock.textContent = minutes <= 45 ? `${45 + minutes}'` : `90' +${minutes - 45}'`;
-        }
+        if (period === 1) clock.textContent = minutes <= 45 ? `${minutes}'` : `45' +${minutes - 45}'`;
+        else clock.textContent = minutes <= 45 ? `${45 + minutes}'` : `90' +${minutes - 45}'`;
     });
 }
 document.querySelectorAll('.match-clock').forEach(clock => clock.dataset.loadedAt = Date.now());

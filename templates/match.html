@@ -28,7 +28,7 @@
         <a class="btn" href="/statut/{{ match['id'] }}/Terminé">🔴 Terminé</a>
     </p>
     <p>
-        <a class="btn" href="/score/{{ match['id'] }}/pa">⚽ + ASLM</a>
+        <button class="btn" type="button" id="open-goal-form">⚽ + ASLM</button>
         <a class="btn" href="/score/{{ match['id'] }}/ma">➖ ASLM</a>
         <a class="btn" href="/score/{{ match['id'] }}/pv">⚽ + ADV</a>
         <a class="btn" href="/score/{{ match['id'] }}/mv">➖ ADV</a>
@@ -45,30 +45,139 @@
 <div class="card"><h3>⚠️ Composition non trouvée</h3><p>Mode manuel activé</p></div>
 {% endif %}
 {% if session.get('admin') %}
-<div class="card">
-    <h3>⚽ Ajouter un buteur</h3>
-    <form action="/but/{{ match['id'] }}" method="post">
-        <input type="text" name="minute" placeholder="44" required>
-        {% if joueurs_compo %}
-        <select name="buteur" id="buteur">
-            {% for joueur in joueurs_compo %}<option value="{{ joueur }}">{{ joueur }}</option>{% endfor %}
-            <option value="AUTRE">Autre joueur...</option>
-        </select>
-        <input type="text" id="autre_joueur" name="autre_joueur" placeholder="Nom du joueur" style="display:none">
-        {% else %}<input type="text" name="buteur" placeholder="Nom du buteur" required>{% endif %}
-        <button type="submit">Ajouter le but</button>
+<dialog id="goal-dialog" class="card" style="max-width: 520px; width: calc(100% - 40px); border: 0; border-radius: 12px;">
+    <h3>⚽ Ajouter un but à l'ASLM</h3>
+    <form action="/but/{{ match['id'] }}" method="post" id="goal-form">
+        <section class="wizard-step" data-step="player">
+            <p>Voulez-vous indiquer le nom du joueur ?</p>
+            <button type="button" class="btn answer" data-answer="player" data-value="yes">Oui</button>
+            <button type="button" class="btn answer" data-answer="player" data-value="no">Non</button>
+            <div id="player-fields" hidden>
+                <label for="scorer-select">Buteur</label>
+                {% if joueurs_compo %}
+                <select name="buteur" id="scorer-select">
+                    <option value="">Choisir un joueur</option>
+                    {% for joueur in joueurs_compo %}<option value="{{ joueur }}">{{ joueur }}</option>{% endfor %}
+                    <option value="AUTRE">Autre joueur…</option>
+                </select>
+                <input type="text" name="autre_joueur" id="other-scorer" placeholder="Nom du joueur" hidden>
+                {% else %}
+                <input type="text" name="buteur" id="scorer-select" placeholder="Nom du joueur">
+                {% endif %}
+            </div>
+            <button type="button" class="btn next-step">Continuer</button>
+        </section>
+        <section class="wizard-step" data-step="time" hidden>
+            <p>Voulez-vous indiquer le temps du but ?</p>
+            <button type="button" class="btn answer" data-answer="time" data-value="yes">Oui</button>
+            <button type="button" class="btn answer" data-answer="time" data-value="no">Non</button>
+            <div id="time-fields" hidden>
+                <label for="minute-select">Minute du but</label>
+                <select name="minute" id="minute-select"><option value="">Choisir la minute</option></select>
+                <p>Le but est-il dans les arrêts de jeu ?</p>
+                <button type="button" class="btn answer" data-answer="stoppage" data-value="yes">Oui</button>
+                <button type="button" class="btn answer" data-answer="stoppage" data-value="no">Non</button>
+                <div id="stoppage-fields" hidden>
+                    <label for="added-minute">Minutes additionnelles</label>
+                    <select name="temps_additionnel" id="added-minute">
+                        <option value="">Choisir +1, +2, +3…</option>
+                        {% for n in range(1, 16) %}<option value="{{ n }}">+{{ n }}'</option>{% endfor %}
+                    </select>
+                </div>
+            </div>
+            <button type="button" class="btn next-step">Continuer</button>
+        </section>
+        <section class="wizard-step" data-step="confirm" hidden>
+            <p>Confirmer l'ajout du but ?</p>
+            <button type="submit" class="btn">✅ Ajouter le but</button>
+            <button type="button" class="btn cancel-goal">Annuler</button>
+        </section>
     </form>
-</div>
+</dialog>
 {% endif %}
 <div class="card">
     <h3>⚽ Historique</h3>
-    {% for b in buts %}<p>⚽ {{ b['minute'] }}' {{ b['buteur'] }}</p>{% else %}<p>Aucun but enregistré.</p>{% endfor %}
+    {% for b in buts %}
+    <p>⚽ {% if b['minute'] %}{% if '+' in b['minute'] %}{{ b['minute'].split('+')[0] }}' +{{ b['minute'].split('+')[1] }}'{% else %}{{ b['minute'] }}'{% endif %}{% endif %}{% if b['buteur'] %} {{ b['buteur'] }}{% endif %}</p>
+    {% else %}<p>Aucun but enregistré.</p>{% endfor %}
 </div>
 <script>
-const select = document.getElementById('buteur');
-if (select) select.addEventListener('change', function () {
-    document.getElementById('autre_joueur').style.display = this.value === 'AUTRE' ? 'block' : 'none';
+const scorerSelect = document.getElementById('scorer-select');
+const dialog = document.getElementById('goal-dialog');
+const goalForm = document.getElementById('goal-form');
+let playerAnswer = null;
+let timeAnswer = null;
+let stoppageAnswer = null;
+
+function showStep(name) {
+    document.querySelectorAll('.wizard-step').forEach(step => {
+        step.hidden = step.dataset.step !== name;
+    });
+}
+function chooseAnswer(kind, value) {
+    if (kind === 'player') {
+        playerAnswer = value;
+        document.getElementById('player-fields').hidden = value !== 'yes';
+    } else if (kind === 'time') {
+        timeAnswer = value;
+        document.getElementById('time-fields').hidden = value !== 'yes';
+    } else {
+        stoppageAnswer = value;
+        document.getElementById('stoppage-fields').hidden = value !== 'yes';
+        if (value === 'yes') {
+            const minute = document.getElementById('minute-select');
+            const period = Number(document.querySelector('.match-clock').dataset.period || 1);
+            minute.value = period === 1 ? '45' : '90';
+        } else {
+            document.getElementById('added-minute').value = '';
+        }
+    }
+}
+document.querySelectorAll('.answer').forEach(button => button.addEventListener('click', () => {
+    chooseAnswer(button.dataset.answer, button.dataset.value);
+}));
+document.querySelectorAll('.next-step').forEach(button => button.addEventListener('click', () => {
+    const step = button.closest('.wizard-step').dataset.step;
+    if (step === 'player') {
+        if (playerAnswer === null) return alert('Choisissez Oui ou Non.');
+        if (playerAnswer === 'yes' && scorerSelect && !scorerSelect.value) return alert('Sélectionnez le buteur.');
+        showStep('time');
+    } else if (step === 'time') {
+        if (timeAnswer === null) return alert('Choisissez Oui ou Non.');
+        if (timeAnswer === 'yes') {
+            const minuteSelect = document.getElementById('minute-select');
+            if (!minuteSelect.options.length || minuteSelect.options.length === 1) {
+                const period = Number(document.querySelector('.match-clock').dataset.period || 1);
+                const first = period === 1 ? 1 : 46;
+                const last = period === 1 ? 45 : 90;
+                for (let value = first; value <= last; value++) minuteSelect.add(new Option(`${value}'`, value));
+            }
+            if (!stoppageAnswer) {
+                document.getElementById('stoppage-fields').hidden = true;
+                document.querySelector('[data-step="time"] p:last-of-type').scrollIntoView({block: 'nearest'});
+                return alert('Précisez si le but est dans les arrêts de jeu.');
+            }
+            if (stoppageAnswer === 'yes' && !document.getElementById('added-minute').value) return alert('Choisissez les minutes additionnelles.');
+            if (stoppageAnswer === 'no' && !minuteSelect.value) return alert('Choisissez la minute du but.');
+        }
+        showStep('confirm');
+    }
+}));
+if (scorerSelect && scorerSelect.tagName === 'SELECT') scorerSelect.addEventListener('change', () => {
+    const other = document.getElementById('other-scorer');
+    if (other) other.hidden = scorerSelect.value !== 'AUTRE';
 });
+document.getElementById('open-goal-form')?.addEventListener('click', () => {
+    playerAnswer = timeAnswer = stoppageAnswer = null;
+    goalForm.reset();
+    document.getElementById('player-fields').hidden = true;
+    document.getElementById('time-fields').hidden = true;
+    document.getElementById('stoppage-fields').hidden = true;
+    showStep('player');
+    dialog.showModal();
+});
+document.querySelector('.cancel-goal')?.addEventListener('click', () => dialog.close());
+
 function renderMatchClock() {
     const clock = document.querySelector('.match-clock');
     let seconds = Number(clock.dataset.seconds || 0);

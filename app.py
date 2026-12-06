@@ -45,7 +45,6 @@ def init_db():
                 chrono_demarre_le TEXT
             )
         """)
-        # Migrate databases created before the match clock was introduced.
         columns = {
             row["name"] for row in connection.execute("PRAGMA table_info(matchs)")
         }
@@ -58,9 +57,6 @@ def init_db():
             if column not in columns:
                 connection.execute(f"ALTER TABLE matchs ADD COLUMN {column} {definition}")
         connection.commit()
-
-
-init_db()
 
 
 def admin_required():
@@ -77,7 +73,6 @@ def get_match(match_id):
 
 
 def clock_payload(match):
-    """Return the persisted clock state, including live elapsed seconds."""
     seconds = max(0, int(match["chrono_secondes"] or 0))
     started_at = match["chrono_demarre_le"]
     running = match["statut"] == "En cours" and bool(started_at)
@@ -274,7 +269,6 @@ def statut(i, s):
         return denied
     if s not in {"Avant match", "En cours", "Mi-temps", "Terminé"}:
         abort(400)
-
     match_data = get_match(i)
     if not match_data:
         abort(404)
@@ -283,8 +277,6 @@ def statut(i, s):
     period = int(match_data["chrono_periode"] or 1)
     seconds = max(0, int(match_data["chrono_secondes"] or 0))
     started_at = match_data["chrono_demarre_le"]
-
-    # Stop and persist the current segment before changing its state.
     if match_data["statut"] == "En cours" and started_at:
         try:
             seconds += max(0, int((now - datetime.fromisoformat(started_at)).total_seconds()))
@@ -300,7 +292,6 @@ def statut(i, s):
             period, seconds = 2, 0
         started_at = now.isoformat(timespec="seconds")
     else:
-        # Mi-temps and Terminé freeze the stored time.
         started_at = None
 
     with db() as connection:
@@ -335,15 +326,38 @@ def but(i):
     denied = admin_required()
     if denied:
         return denied
+    if not get_match(i):
+        abort(404)
+
+    # Both scorer and time are optional. Keep an empty event so the score
+    # still increments even when the administrator chooses not to enter details.
     buteur = request.form.get("buteur", "").strip()
-    if buteur == "AUTRE":
-        buteur = request.form.get("autre_joueur", "").strip()
-    if not buteur:
-        return redirect(f"/match/{i}")
+    minute = request.form.get("minute", "").strip()
+    temps_additionnel = request.form.get("temps_additionnel", "").strip()
+
+    if minute:
+        try:
+            minute_value = int(minute)
+        except ValueError:
+            abort(400)
+        if not 1 <= minute_value <= 120:
+            abort(400)
+        minute = str(minute_value)
+        if temps_additionnel:
+            try:
+                extra_value = int(temps_additionnel)
+            except ValueError:
+                abort(400)
+            if extra_value not in range(1, 16) or minute_value not in (45, 90):
+                abort(400)
+            minute = f"{minute}+{extra_value}"
+    elif temps_additionnel:
+        abort(400)
+
     with db() as connection:
         connection.execute(
             "INSERT INTO buts(match_id, minute, buteur) VALUES (?, ?, ?)",
-            (i, request.form.get("minute", "").strip(), buteur),
+            (i, minute, buteur),
         )
         connection.execute("UPDATE matchs SET score_aslm=score_aslm+1 WHERE id=?", (i,))
     return redirect(f"/match/{i}")
@@ -353,7 +367,9 @@ def but(i):
 def buteurs():
     with db() as connection:
         rows = connection.execute(
-            "SELECT buteur, COUNT(*) AS nb FROM buts GROUP BY buteur ORDER BY nb DESC, buteur"
+            """SELECT buteur, COUNT(*) AS nb FROM buts
+               WHERE TRIM(COALESCE(buteur, '')) <> ''
+               GROUP BY buteur ORDER BY nb DESC, buteur"""
         ).fetchall()
     return render_template("buteurs.html", rows=rows)
 
