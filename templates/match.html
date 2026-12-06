@@ -73,7 +73,10 @@
             <button type="button" class="btn answer" data-answer="time" data-value="no">Non</button>
             <div id="time-fields" hidden>
                 <label for="minute-select">Minute du but</label>
-                <select name="minute" id="minute-select"><option value="">Choisir la minute</option></select>
+                <select name="minute" id="minute-select">
+                    <option value="">Choisir la minute</option>
+                    {% for minute in range(1, 91) %}<option value="{{ minute }}">{{ minute }}'</option>{% endfor %}
+                </select>
                 <p>Le but est-il dans les arrêts de jeu ?</p>
                 <button type="button" class="btn answer" data-answer="stoppage" data-value="yes">Oui</button>
                 <button type="button" class="btn answer" data-answer="stoppage" data-value="no">Non</button>
@@ -105,9 +108,19 @@
 const scorerSelect = document.getElementById('scorer-select');
 const dialog = document.getElementById('goal-dialog');
 const goalForm = document.getElementById('goal-form');
+const minuteSelect = document.getElementById('minute-select');
 let playerAnswer = null;
 let timeAnswer = null;
 let stoppageAnswer = null;
+
+// Fill the minute choices immediately on page load, rather than relying on a later wizard step.
+function populateMinuteChoices() {
+    if (!minuteSelect || minuteSelect.options.length > 1) return;
+    for (let minute = 1; minute <= 90; minute++) {
+        minuteSelect.add(new Option(`${minute}'`, String(minute)));
+    }
+}
+populateMinuteChoices();
 
 function showStep(name) {
     document.querySelectorAll('.wizard-step').forEach(step => {
@@ -124,10 +137,9 @@ function chooseAnswer(kind, value) {
     } else {
         stoppageAnswer = value;
         document.getElementById('stoppage-fields').hidden = value !== 'yes';
-        if (value === 'yes') {
-            const minute = document.getElementById('minute-select');
+        if (value === 'yes' && minuteSelect) {
             const period = Number(document.querySelector('.match-clock').dataset.period || 1);
-            minute.value = period === 1 ? '45' : '90';
+            minuteSelect.value = period === 1 ? '45' : '90';
         } else {
             document.getElementById('added-minute').value = '';
         }
@@ -145,13 +157,7 @@ document.querySelectorAll('.next-step').forEach(button => button.addEventListene
     } else if (step === 'time') {
         if (timeAnswer === null) return alert('Choisissez Oui ou Non.');
         if (timeAnswer === 'yes') {
-            const minuteSelect = document.getElementById('minute-select');
-            if (minuteSelect.options.length === 1) {
-                const period = Number(document.querySelector('.match-clock').dataset.period || 1);
-                const first = period === 1 ? 1 : 46;
-                const last = period === 1 ? 45 : 90;
-                for (let value = first; value <= last; value++) minuteSelect.add(new Option(`${value}'`, value));
-            }
+            populateMinuteChoices();
             if (stoppageAnswer === null) return alert('Précisez si le but est dans les arrêts de jeu.');
             if (stoppageAnswer === 'yes' && !document.getElementById('added-minute').value) return alert('Choisissez les minutes additionnelles.');
             if (stoppageAnswer === 'no' && !minuteSelect.value) return alert('Choisissez la minute du but.');
@@ -166,6 +172,7 @@ if (scorerSelect && scorerSelect.tagName === 'SELECT') scorerSelect.addEventList
 document.getElementById('open-goal-form')?.addEventListener('click', () => {
     playerAnswer = timeAnswer = stoppageAnswer = null;
     goalForm.reset();
+    populateMinuteChoices();
     document.getElementById('player-fields').hidden = true;
     document.getElementById('time-fields').hidden = true;
     document.getElementById('stoppage-fields').hidden = true;
@@ -187,7 +194,6 @@ const clock = document.querySelector('.match-clock');
 clock.dataset.loadedAt = Date.now();
 renderMatchClock();
 setInterval(renderMatchClock, 1000);
-// Keep the live page refreshed, but don't dismiss an in-progress goal dialog.
 setInterval(() => {
     if (!dialog || !dialog.open) location.reload();
 }, 10000);
