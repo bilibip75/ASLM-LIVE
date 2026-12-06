@@ -161,7 +161,7 @@ def get_joueurs_match(equipe, date_match):
                 date_match
             )
 
-            if date_sheet == date_match:   
+            if equipe_sheet == equipe and date_sheet == date_match:
 
                 joueur = row[3].strip()
 
