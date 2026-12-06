@@ -39,17 +39,25 @@ def init_db():
                 heure_match TEXT,
                 score_aslm INTEGER DEFAULT 0,
                 score_adv INTEGER DEFAULT 0,
-                statut TEXT DEFAULT 'Avant match'
+                statut TEXT DEFAULT 'Avant match',
+                chrono_periode INTEGER NOT NULL DEFAULT 1,
+                chrono_secondes INTEGER NOT NULL DEFAULT 0,
+                chrono_demarre_le TEXT
             )
         """)
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS buts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                match_id INTEGER,
-                minute TEXT,
-                buteur TEXT
-            )
-        """)
+        # Migrate databases created before the match clock was introduced.
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(matchs)")
+        }
+        migrations = {
+            "chrono_periode": "INTEGER NOT NULL DEFAULT 1",
+            "chrono_secondes": "INTEGER NOT NULL DEFAULT 0",
+            "chrono_demarre_le": "TEXT",
+        }
+        for column, definition in migrations.items():
+            if column not in columns:
+                connection.execute(f"ALTER TABLE matchs ADD COLUMN {column} {definition}")
+        connection.commit()
 
 
 init_db()
@@ -66,6 +74,24 @@ def get_match(match_id):
         return connection.execute(
             "SELECT * FROM matchs WHERE id = ?", (match_id,)
         ).fetchone()
+
+
+def clock_payload(match):
+    """Return the persisted clock state, including live elapsed seconds."""
+    seconds = max(0, int(match["chrono_secondes"] or 0))
+    started_at = match["chrono_demarre_le"]
+    running = match["statut"] == "En cours" and bool(started_at)
+    if running:
+        try:
+            started = datetime.fromisoformat(started_at)
+            seconds += max(0, int((datetime.now() - started).total_seconds()))
+        except (TypeError, ValueError):
+            running = False
+    return {
+        "chrono_periode": int(match["chrono_periode"] or 1),
+        "chrono_secondes": seconds,
+        "chrono_actif": running,
+    }
 
 
 def get_joueurs_match(equipe, date_match):
@@ -106,13 +132,16 @@ def logout():
 @app.route("/")
 def index():
     with db() as connection:
-        matchs = connection.execute("SELECT * FROM matchs ORDER BY date_match DESC, heure_match DESC, id DESC").fetchall()
+        matchs = connection.execute(
+            "SELECT * FROM matchs ORDER BY date_match DESC, heure_match DESC, id DESC"
+        ).fetchall()
         affichage = []
         for match in matchs:
             buts = connection.execute(
-                "SELECT minute, buteur FROM buts WHERE match_id = ? ORDER BY id", (match["id"],)
+                "SELECT minute, buteur FROM buts WHERE match_id = ? ORDER BY id",
+                (match["id"],),
             ).fetchall()
-            affichage.append({"match": match, "buts": buts})
+            affichage.append({"match": match, "buts": buts, **clock_payload(match)})
     return render_template("index.html", matchs_affichage=affichage)
 
 
@@ -123,7 +152,8 @@ def admin():
         return denied
     with db() as connection:
         matchs = connection.execute("SELECT * FROM matchs ORDER BY id DESC").fetchall()
-    return render_template("admin.html", matchs=matchs, equipes=EQUIPES)
+    affichage = [{"match": match, **clock_payload(match)} for match in matchs]
+    return render_template("admin.html", matchs=affichage, equipes=EQUIPES)
 
 
 @app.route("/create", methods=["POST"])
@@ -189,7 +219,12 @@ def reset_match(i):
     if denied:
         return denied
     with db() as connection:
-        connection.execute("UPDATE matchs SET score_aslm=0, score_adv=0, statut='Avant match' WHERE id=?", (i,))
+        connection.execute("""
+            UPDATE matchs
+            SET score_aslm=0, score_adv=0, statut='Avant match',
+                chrono_periode=1, chrono_secondes=0, chrono_demarre_le=NULL
+            WHERE id=?
+        """, (i,))
         connection.execute("DELETE FROM buts WHERE match_id=?", (i,))
     return redirect(f"/match/{i}")
 
@@ -226,7 +261,10 @@ def match(i):
         buts = connection.execute(
             "SELECT minute, buteur FROM buts WHERE match_id=? ORDER BY id", (i,)
         ).fetchall()
-    return render_template("match.html", match=match_data, buts=buts, joueurs_compo=joueurs_compo)
+    return render_template(
+        "match.html", match=match_data, buts=buts,
+        joueurs_compo=joueurs_compo, **clock_payload(match_data)
+    )
 
 
 @app.route("/statut/<int:i>/<path:s>")
@@ -236,8 +274,41 @@ def statut(i, s):
         return denied
     if s not in {"Avant match", "En cours", "Mi-temps", "Terminé"}:
         abort(400)
+
+    match_data = get_match(i)
+    if not match_data:
+        abort(404)
+
+    now = datetime.now()
+    period = int(match_data["chrono_periode"] or 1)
+    seconds = max(0, int(match_data["chrono_secondes"] or 0))
+    started_at = match_data["chrono_demarre_le"]
+
+    # Stop and persist the current segment before changing its state.
+    if match_data["statut"] == "En cours" and started_at:
+        try:
+            seconds += max(0, int((now - datetime.fromisoformat(started_at)).total_seconds()))
+        except ValueError:
+            pass
+
+    if s == "Avant match":
+        period, seconds, started_at = 1, 0, None
+    elif s == "En cours":
+        if match_data["statut"] == "Avant match":
+            period, seconds = 1, 0
+        elif match_data["statut"] == "Mi-temps":
+            period, seconds = 2, 0
+        started_at = now.isoformat(timespec="seconds")
+    else:
+        # Mi-temps and Terminé freeze the stored time.
+        started_at = None
+
     with db() as connection:
-        connection.execute("UPDATE matchs SET statut=? WHERE id=?", (s, i))
+        connection.execute("""
+            UPDATE matchs
+            SET statut=?, chrono_periode=?, chrono_secondes=?, chrono_demarre_le=?
+            WHERE id=?
+        """, (s, period, seconds, started_at, i))
     return redirect(f"/match/{i}")
 
 
@@ -270,8 +341,10 @@ def but(i):
     if not buteur:
         return redirect(f"/match/{i}")
     with db() as connection:
-        connection.execute("INSERT INTO buts(match_id, minute, buteur) VALUES (?, ?, ?)",
-                           (i, request.form.get("minute", "").strip(), buteur))
+        connection.execute(
+            "INSERT INTO buts(match_id, minute, buteur) VALUES (?, ?, ?)",
+            (i, request.form.get("minute", "").strip(), buteur),
+        )
         connection.execute("UPDATE matchs SET score_aslm=score_aslm+1 WHERE id=?", (i,))
     return redirect(f"/match/{i}")
 

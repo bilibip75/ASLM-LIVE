@@ -25,6 +25,7 @@
     <p>📅 {{ m['date_match'] }} · ⏰ {{ m['heure_match'] }} · 🏟️ {{ m['stade'] }}</p>
     <div class="score-public">{{ m['score_aslm'] }} - {{ m['score_adv'] }}</div>
     <div class="statut">{{ m['statut'] }}</div>
+    <p>⏱️ <span class="match-clock" data-period="{{ item.chrono_periode }}" data-seconds="{{ item.chrono_secondes }}" data-running="{{ 'true' if item.chrono_actif else 'false' }}"></span></p>
     {% if item.buts %}
     <div class="buteurs-supporters">
         <h4>Buteurs</h4>
@@ -36,6 +37,26 @@
 {% else %}
 <div class="card"><p>Aucun match programmé.</p></div>
 {% endfor %}
-<script>setInterval(() => location.reload(), 10000);</script>
+<script>
+function renderMatchClocks() {
+    document.querySelectorAll('.match-clock').forEach(clock => {
+        let seconds = Number(clock.dataset.seconds || 0);
+        if (clock.dataset.running === 'true') {
+            seconds += Math.floor((Date.now() - Number(clock.dataset.loadedAt)) / 1000);
+        }
+        const minutes = Math.floor(seconds / 60);
+        const period = Number(clock.dataset.period || 1);
+        if (period === 1) {
+            clock.textContent = minutes <= 45 ? `${minutes}'` : `45' +${minutes - 45}'`;
+        } else {
+            clock.textContent = minutes <= 45 ? `${45 + minutes}'` : `90' +${minutes - 45}'`;
+        }
+    });
+}
+document.querySelectorAll('.match-clock').forEach(clock => clock.dataset.loadedAt = Date.now());
+renderMatchClocks();
+setInterval(renderMatchClocks, 1000);
+setInterval(() => location.reload(), 10000);
+</script>
 </body>
 </html>

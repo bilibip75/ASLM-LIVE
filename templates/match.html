@@ -19,6 +19,7 @@
     <p>🏟️ {{ match['stade'] }} · 📍 {{ match['domicile'] }}</p>
     <h3 class="status">Statut actuel : {{ match['statut'] }}</h3>
     <div class="score"><div class="score-team">{{ match['equipe'] }}</div><div class="score-match">{{ match['score_aslm'] }} - {{ match['score_adv'] }}</div><div class="score-team">{{ match['adversaire'] }}</div></div>
+    <h2>⏱️ <span class="match-clock" data-period="{{ chrono_periode }}" data-seconds="{{ chrono_secondes }}" data-running="{{ 'true' if chrono_actif else 'false' }}"></span></h2>
     {% if session.get('admin') %}
     <p>
         <a class="btn" href="/statut/{{ match['id'] }}/Avant%20match">⚪ Avant match</a>
@@ -68,6 +69,19 @@ const select = document.getElementById('buteur');
 if (select) select.addEventListener('change', function () {
     document.getElementById('autre_joueur').style.display = this.value === 'AUTRE' ? 'block' : 'none';
 });
+function renderMatchClock() {
+    const clock = document.querySelector('.match-clock');
+    let seconds = Number(clock.dataset.seconds || 0);
+    if (clock.dataset.running === 'true') seconds += Math.floor((Date.now() - Number(clock.dataset.loadedAt)) / 1000);
+    const minutes = Math.floor(seconds / 60);
+    const period = Number(clock.dataset.period || 1);
+    if (period === 1) clock.textContent = minutes <= 45 ? `${minutes}'` : `45' +${minutes - 45}'`;
+    else clock.textContent = minutes <= 45 ? `${45 + minutes}'` : `90' +${minutes - 45}'`;
+}
+const clock = document.querySelector('.match-clock');
+clock.dataset.loadedAt = Date.now();
+renderMatchClock();
+setInterval(renderMatchClock, 1000);
 setInterval(() => location.reload(), 10000);
 </script>
 </body>
