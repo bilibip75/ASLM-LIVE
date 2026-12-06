@@ -56,7 +56,19 @@ def init_db():
         for column, definition in migrations.items():
             if column not in columns:
                 connection.execute(f"ALTER TABLE matchs ADD COLUMN {column} {definition}")
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS buts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                match_id INTEGER,
+                minute TEXT,
+                buteur TEXT
+            )
+        """)
         connection.commit()
+
+
+init_db()
 
 
 def admin_required():
@@ -73,24 +85,35 @@ def get_match(match_id):
 
 
 def clock_payload(match):
-    seconds = max(0, int(match["chrono_secondes"] or 0))
-    started_at = match["chrono_demarre_le"]
+    """Compatible with both old sqlite rows and rows migrated at startup."""
+    if not isinstance(match, sqlite3.Row):
+        return {
+            "chrono_periode": 1,
+            "chrono_secondes": 0,
+            "chrono_actif": False,
+        }
+
+    keys = match.keys()
+    seconds = max(0, int(match["chrono_secondes"] or 0)) if "chrono_secondes" in keys else 0
+    period = int(match["chrono_periode"] or 1) if "chrono_periode" in keys else 1
+    started_at = match["chrono_demarre_le"] if "chrono_demarre_le" in keys else None
     running = match["statut"] == "En cours" and bool(started_at)
+
     if running:
         try:
             started = datetime.fromisoformat(started_at)
             seconds += max(0, int((datetime.now() - started).total_seconds()))
         except (TypeError, ValueError):
             running = False
+
     return {
-        "chrono_periode": int(match["chrono_periode"] or 1),
+        "chrono_periode": period,
         "chrono_secondes": seconds,
         "chrono_actif": running,
     }
 
 
 def get_joueurs_match(equipe, date_match):
-    """Return the composition matching both the team category and match date."""
     try:
         response = requests.get(CSV_URL, timeout=10)
         response.raise_for_status()
@@ -329,9 +352,10 @@ def but(i):
     if not get_match(i):
         abort(404)
 
-    # Both scorer and time are optional. Keep an empty event so the score
-    # still increments even when the administrator chooses not to enter details.
     buteur = request.form.get("buteur", "").strip()
+    if buteur == "AUTRE":
+        buteur = request.form.get("autre_joueur", "").strip()
+
     minute = request.form.get("minute", "").strip()
     temps_additionnel = request.form.get("temps_additionnel", "").strip()
 
